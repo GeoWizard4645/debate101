@@ -7,11 +7,12 @@
  * fill break slots from the top record down. It is a rough instrument and the
  * page says so.
  *
- * Partial breaks (partial triples, doubles, octas, ...): a partial break of N
- * to a full bracket of B sends the top 2B - N seeds straight through with a
- * bye and puts the other 2(N - B) into the partial round. The calculator fills
- * byes from the top record down the same way it fills break slots, so it can
- * say how many entries on which record get the bye.
+ * Partial breaks (partial triples, doubles, octas, ...): a runoff clears every
+ * team on the cut record (no one is screwed on it). The cut is the deepest whole
+ * record whose running total still fits in the partial size N. With M teams
+ * through and a full bracket of B, the fewest debates that leave a clean bracket
+ * is M - B, and the top 2B - M seeds get a bye. If no whole record fits, it
+ * falls back to a normal full-bracket bubble.
  */
 
 import { useMemo, useState } from "react";
@@ -49,8 +50,7 @@ export default function Screw() {
 
     const result = useMemo(() => {
         const { n: breakSize, b: bracket } = BREAK_OPTIONS[optionIdx];
-        const byeTotal = breakSize > bracket ? Math.max(0, 2 * bracket - breakSize) : 0;
-        const isPartial = byeTotal > 0;
+        const isPartialOption = breakSize > bracket;
 
         const distribution = [];
         for (let wins = rounds; wins >= 0; wins--) {
@@ -59,50 +59,87 @@ export default function Screw() {
                 wins,
                 losses: rounds - wins,
                 count: Math.round(entries * prob * 10) / 10,
+                bye: 0,
+                clear: 0,
+                out: 0,
             });
         }
+        const r1 = (x) => Math.round(x * 10) / 10;
 
-        let slotsLeft = breakSize;
-        let byeLeft = byeTotal;
-        let bubble = null;
-        let byeBubble = null;
-        for (const item of distribution) {
-            const record = `${item.wins}-${item.losses}`;
-            // Byes fill first, from the top record down.
-            item.bye = Math.round(Math.min(byeLeft, slotsLeft, item.count) * 10) / 10;
-            byeLeft -= item.bye;
-            slotsLeft -= item.bye;
-            if (item.bye > 0 && item.bye < item.count) {
-                byeBubble = {
-                    record,
-                    byes: item.bye,
-                    atRecord: item.count,
-                    noBye: Math.round((item.count - item.bye) * 10) / 10,
-                };
-            }
-            // Remaining break slots debate the partial round (or are a normal clear).
-            const rest = Math.round((item.count - item.bye) * 10) / 10;
-            if (slotsLeft >= rest) {
-                item.clear = rest;
-                item.out = 0;
-                slotsLeft -= rest;
-            } else {
-                item.clear = Math.round(Math.max(slotsLeft, 0) * 10) / 10;
-                item.out = Math.round((rest - item.clear) * 10) / 10;
-                if (!bubble && item.out > 0) {
-                    bubble = {
-                        record,
-                        slots: Math.round((item.bye + item.clear) * 10) / 10,
-                        atRecord: item.count,
-                        screwed: item.out,
-                    };
-                }
-                slotsLeft = 0;
+        // Partial break: the cut lands on a whole record. Take the deepest record
+        // whose running total still fits inside the partial size; everyone at or
+        // above it advances. If that field is bigger than the bracket, a runoff
+        // trims it with the fewest debates: M - B debates, and the top 2B - M
+        // seeds skip it with a bye. Nobody on the cut record is screwed.
+        let cutIdx = -1;
+        let cutTotal = 0;
+        if (isPartialOption) {
+            let running = 0;
+            for (let i = 0; i < distribution.length; i++) {
+                running += distribution[i].count;
+                if (running <= breakSize) {
+                    cutIdx = i;
+                    cutTotal = running;
+                } else break;
             }
         }
+        const runoff = isPartialOption && cutIdx >= 0 && cutTotal >= bracket;
 
+        if (runoff) {
+            const byeTotal = r1(2 * bracket - cutTotal);
+            const debates = r1(cutTotal - bracket);
+            let byeLeft = byeTotal;
+            let byeBubble = null;
+            distribution.forEach((item, i) => {
+                if (i > cutIdx) {
+                    item.out = item.count;
+                    return;
+                }
+                item.bye = r1(Math.min(byeLeft, item.count));
+                byeLeft -= item.bye;
+                item.clear = r1(item.count - item.bye);
+                if (item.bye > 0 && item.clear > 0) {
+                    byeBubble = { record: `${item.wins}-${item.losses}`, byes: item.bye, runoff: item.clear };
+                }
+            });
+            const cut = distribution[cutIdx];
+            const max = Math.max(...distribution.map((d) => d.count), 1);
+            return {
+                mode: "runoff", distribution, max, bracket,
+                cutRecord: `${cut.wins}-${cut.losses}`,
+                cutTotal: r1(cutTotal), byeTotal, debates,
+                runoffTeams: r1(debates * 2), byeBubble,
+                nextRecord: distribution[cutIdx + 1]
+                    ? { record: `${distribution[cutIdx + 1].wins}-${distribution[cutIdx + 1].losses}`, count: distribution[cutIdx + 1].count }
+                    : null,
+                bubble: null,
+            };
+        }
+
+        // Full bracket (or a partial that can't be filled cleanly): fill slots from
+        // the top record down; whoever is left on the bubble record is screwed.
+        let slotsLeft = isPartialOption ? bracket : breakSize;
+        let bubble = null;
+        for (const item of distribution) {
+            if (slotsLeft >= item.count) {
+                item.clear = item.count;
+                slotsLeft -= item.count;
+            } else if (slotsLeft > 0) {
+                item.clear = r1(slotsLeft);
+                item.out = r1(item.count - slotsLeft);
+                bubble = {
+                    record: `${item.wins}-${item.losses}`,
+                    slots: r1(slotsLeft),
+                    atRecord: item.count,
+                    screwed: item.out,
+                };
+                slotsLeft = 0;
+            } else {
+                item.out = item.count;
+            }
+        }
         const max = Math.max(...distribution.map((d) => d.count), 1);
-        return { distribution, bubble, byeBubble, byeTotal, isPartial, bracket, max };
+        return { mode: "full", distribution, bubble, max, bracket, fallback: isPartialOption };
     }, [entries, rounds, optionIdx]);
 
     return (
@@ -142,34 +179,51 @@ export default function Screw() {
 
                 {ran && (
                     <section className="screw-results">
-                        {result.isPartial && (
+                        {result.mode === "runoff" ? (
+                            <>
+                                <p className="screw-verdict">
+                                    Everyone at <b>{result.cutRecord}</b> or better breaks — about{" "}
+                                    <b>{result.cutTotal}</b> entries. A runoff gets that down to a clean{" "}
+                                    {ROUND_NAMES[result.bracket]} bracket of <b>{result.bracket}</b> with the
+                                    fewest debates possible: <b>{result.debates}</b> runoff{" "}
+                                    {result.debates === 1 ? "debate" : "debates"} ({result.runoffTeams} entries),
+                                    and the top <b>{result.byeTotal}</b> seeds get a bye.
+                                </p>
+                                <p className="screw-verdict">
+                                    {result.byeBubble ? (
+                                        <>
+                                            The bye line lands inside <b>{result.byeBubble.record}</b>:{" "}
+                                            <b>{result.byeBubble.byes}</b> of them skip the runoff and{" "}
+                                            <b>{result.byeBubble.runoff}</b> debate it.{" "}
+                                        </>
+                                    ) : null}
+                                    {result.nextRecord ? (
+                                        <>
+                                            The <b>{result.nextRecord.count}</b> entries at{" "}
+                                            <b>{result.nextRecord.record}</b> miss — adding that record would push the
+                                            break past the partial size.
+                                        </>
+                                    ) : null}
+                                </p>
+                            </>
+                        ) : (
                             <p className="screw-verdict">
-                                The top <b>{Math.round(result.byeTotal * 10) / 10}</b> seeds get a bye straight
-                                into {ROUND_NAMES[result.bracket]}.{" "}
-                                {result.byeBubble ? (
+                                {result.fallback && (
+                                    <>No whole record fits this partial break at this size, so it falls back to a
+                                    clean {ROUND_NAMES[result.bracket]} bracket. </>
+                                )}
+                                {result.bubble ? (
                                     <>
-                                        The bye bubble lands at <b>{result.byeBubble.record}</b>: about{" "}
-                                        <b>{result.byeBubble.byes}</b> of the <b>{result.byeBubble.atRecord}</b>{" "}
-                                        entries on that record get one — the other <b>{result.byeBubble.noBye}</b>{" "}
-                                        debate the partial round.
+                                        The bubble lands at <b>{result.bubble.record}</b>. About{" "}
+                                        <b>{result.bubble.atRecord}</b> entries finish on that record for{" "}
+                                        <b>{result.bubble.slots}</b> remaining slots — roughly{" "}
+                                        <b>{result.bubble.screwed}</b> get screwed on speaks.
                                     </>
                                 ) : (
-                                    <>Every projected record down the list is fully covered by the byes.</>
+                                    <>Every projected record clears the break at this size. No bubble.</>
                                 )}
                             </p>
                         )}
-                        <p className="screw-verdict">
-                            {result.bubble ? (
-                                <>
-                                    The bubble lands at <b>{result.bubble.record}</b>. About{" "}
-                                    <b>{result.bubble.atRecord}</b> entries finish on that record for{" "}
-                                    <b>{result.bubble.slots}</b> remaining slots — roughly{" "}
-                                    <b>{result.bubble.screwed}</b> get screwed on speaks.
-                                </>
-                            ) : (
-                                <>Every projected record clears the break at this size. No bubble.</>
-                            )}
-                        </p>
 
                         <div className="screw-chart">
                             {result.distribution.map((d) => (
@@ -181,11 +235,11 @@ export default function Screw() {
                                                   style={{ width: `${(d.bye / result.max) * 100}%` }} />
                                         )}
                                         {d.clear > 0 && (
-                                            <span className={`screw-fill ${d.out > 0 ? "is-bubble" : "is-clear"}`}
+                                            <span className={`screw-fill ${result.mode === "full" && d.out > 0 ? "is-bubble" : "is-clear"}`}
                                                   style={{ width: `${(d.clear / result.max) * 100}%` }} />
                                         )}
                                         {d.out > 0 && (
-                                            <span className={`screw-fill ${d.clear > 0 || d.bye > 0 ? "is-bubble" : "is-out"}`}
+                                            <span className={`screw-fill ${result.mode === "full" && d.clear > 0 ? "is-bubble" : "is-out"}`}
                                                   style={{ width: `${(d.out / result.max) * 100}%` }} />
                                         )}
                                     </div>
@@ -195,10 +249,19 @@ export default function Screw() {
                         </div>
 
                         <ul className="legend mono">
-                            {result.isPartial && <li><i className="is-bye" /> Bye</li>}
-                            <li><i className="is-clear" /> Clears</li>
-                            <li><i className="is-bubble" /> Bubble</li>
-                            <li><i className="is-out" /> Misses</li>
+                            {result.mode === "runoff" ? (
+                                <>
+                                    <li><i className="is-bye" /> Bye</li>
+                                    <li><i className="is-clear" /> Runoff</li>
+                                    <li><i className="is-out" /> Misses</li>
+                                </>
+                            ) : (
+                                <>
+                                    <li><i className="is-clear" /> Clears</li>
+                                    <li><i className="is-bubble" /> Bubble</li>
+                                    <li><i className="is-out" /> Misses</li>
+                                </>
+                            )}
                         </ul>
                     </section>
                 )}
