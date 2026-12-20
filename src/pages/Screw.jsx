@@ -42,6 +42,9 @@ const BREAK_OPTIONS = [
 
 const ROUND_NAMES = { 64: "triples", 32: "doubles", 16: "octas", 8: "quarters", 4: "semis", 2: "finals" };
 
+const fmt = (n) => (Math.round(n * 10) / 10).toFixed(1);
+const pct = (n, total) => `${((n / total) * 100).toFixed(1)}%`;
+
 export default function Screw() {
     const [entries, setEntries] = useState(120);
     const [rounds, setRounds] = useState(6);
@@ -226,26 +229,55 @@ export default function Screw() {
                         )}
 
                         <div className="screw-chart">
-                            {result.distribution.map((d) => (
-                                <div className="screw-row" key={d.wins}>
-                                    <span className="mono screw-record">{d.wins}-{d.losses}</span>
-                                    <div className="screw-track">
-                                        {d.bye > 0 && (
-                                            <span className="screw-fill is-bye"
-                                                  style={{ width: `${(d.bye / result.max) * 100}%` }} />
-                                        )}
-                                        {d.clear > 0 && (
-                                            <span className={`screw-fill ${result.mode === "full" && d.out > 0 ? "is-bubble" : "is-clear"}`}
-                                                  style={{ width: `${(d.clear / result.max) * 100}%` }} />
-                                        )}
-                                        {d.out > 0 && (
-                                            <span className={`screw-fill ${result.mode === "full" && d.clear > 0 ? "is-bubble" : "is-out"}`}
-                                                  style={{ width: `${(d.out / result.max) * 100}%` }} />
-                                        )}
+                            {result.distribution.map((d) => {
+                                const segs = [
+                                    d.bye > 0 && { key: "bye", cls: "is-bye", label: "bye", n: d.bye },
+                                    d.clear > 0 && {
+                                        key: "clear",
+                                        cls: result.mode === "full" && d.out > 0 ? "is-bubble" : "is-clear",
+                                        label: result.mode === "runoff" ? "runoff" : d.out > 0 ? "breaks" : "clears",
+                                        n: d.clear,
+                                    },
+                                    d.out > 0 && {
+                                        key: "out",
+                                        cls: result.mode === "full" && d.clear > 0 ? "is-bubble is-miss" : "is-out",
+                                        label: "misses",
+                                        n: d.out,
+                                    },
+                                ].filter(Boolean);
+                                return (
+                                    <div className="screw-row" key={d.wins}>
+                                        <span className="mono screw-record">{d.wins}-{d.losses}</span>
+                                        <div className="screw-bar">
+                                            <div className="screw-track">
+                                                {segs.map((g) => {
+                                                    const share = g.n / result.max;
+                                                    return (
+                                                        <span key={g.key} className={`screw-fill mono ${g.cls}`}
+                                                              style={{ width: `${share * 100}%` }}
+                                                              title={`${d.wins}-${d.losses} ${g.label}: ${fmt(g.n)} (${pct(g.n, entries)})`}>
+                                                            {share >= 0.17 && <span className="screw-inline">{fmt(g.n)} · {pct(g.n, entries)}</span>}
+                                                        </span>
+                                                    );
+                                                })}
+                                            </div>
+                                            {segs.length > 1 && (
+                                                <p className="mono screw-detail">
+                                                    {segs.map((g, i) => (
+                                                        <span key={g.key}>
+                                                            {i > 0 && " · "}
+                                                            <b>{fmt(g.n)}</b> {g.label} ({pct(g.n, entries)})
+                                                        </span>
+                                                    ))}
+                                                </p>
+                                            )}
+                                        </div>
+                                        <span className="mono screw-count">
+                                            <b>{fmt(d.count)}</b> <span>{pct(d.count, entries)}</span>
+                                        </span>
                                     </div>
-                                    <span className="mono screw-count">{d.count}</span>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </div>
 
                         <ul className="legend mono">
